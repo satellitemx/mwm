@@ -1,0 +1,8 @@
+//
+// Config.xcconfig
+//
+// Shared build settings.
+//
+
+// Include developer-specific overrides if they exist.
+#include? "DeveloperSettings.xcconfig"

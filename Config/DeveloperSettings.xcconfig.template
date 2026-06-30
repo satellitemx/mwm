@@ -1,0 +1,9 @@
+//
+// DeveloperSettings.xcconfig.template
+//
+// Copy this file to DeveloperSettings.xcconfig in the same directory
+// and fill in your details. Do not commit DeveloperSettings.xcconfig.
+//
+
+DEVELOPMENT_TEAM = YOUR_DEVELOPMENT_TEAM_ID
+PRODUCT_BUNDLE_IDENTIFIER = YOUR_PRODUCT_BUNDLE_IDENTIFIER

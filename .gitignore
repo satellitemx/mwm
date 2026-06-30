@@ -1,0 +1,11 @@
+# Xcode build outputs and user settings
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Sensitive or developer-specific config files
+Config/DeveloperSettings.xcconfig
+
+# macOS Specific
+.DS_Store
