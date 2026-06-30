@@ -57,11 +57,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "Menu Bar Tracker")
+            button.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "MWM")
         }
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Toggle Menu Bar Tracker", action: #selector(toggleTrackerFromMenu), keyEquivalent: "t"))
+        menu.addItem(NSMenuItem(title: "Toggle MWM", action: #selector(toggleTrackerFromMenu), keyEquivalent: "t"))
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -72,7 +72,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     @objc func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.title == "Menu Bar Tracker Setup" }) {
+        if let window = NSApp.windows.first(where: { $0.title == "MWM Setup" }) {
             window.makeKeyAndOrderFront(nil)
         }
     }
@@ -114,10 +114,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     func toggleTracker() {
         isEnabled.toggle()
         if isEnabled {
-            statusItem.button?.image = NSImage(systemSymbolName: "menubar.rectangle.fill", accessibilityDescription: "Menu Bar Tracker Active")
+            statusItem.button?.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "MWM Active")
             startTracking()
         } else {
-            statusItem.button?.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "Menu Bar Tracker")
+            statusItem.button?.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "MWM")
             stopTracking()
         }
     }

@@ -5,7 +5,7 @@ struct MyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
-        WindowGroup("Menu Bar Tracker Setup") {
+        WindowGroup("MWM Setup") {
             ConfigView()
                 .environmentObject(appDelegate)
         }
