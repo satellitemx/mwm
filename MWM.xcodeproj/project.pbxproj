@@ -38,22 +38,21 @@
 			);
 			sourceTree = "<group>";
 		};
-		000000000000000000000300 /* Config */ = {
-			isa = PBXGroup;
-			children = (
-				000000000000000000000301 /* Config.xcconfig */,
-				000000000000000000000302 /* DeveloperSettings.xcconfig.template */,
-			);
-			name = Config;
-			path = Config;
-			sourceTree = "<group>";
-		};
 		000000000000000000000020 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				000000000000000000000120 /* MWM.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000300 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000301 /* Config.xcconfig */,
+				000000000000000000000302 /* DeveloperSettings.xcconfig.template */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
