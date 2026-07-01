@@ -1,0 +1,75 @@
+name: Build macOS App (Ad-hoc)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build and Sign macOS App
+    runs-on: macos-latest
+    permissions:
+      contents: write # Required to create/update releases and upload assets
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Developer Settings Config
+        run: |
+          mkdir -p Config
+          cat << 'EOF' > Config/DeveloperSettings.xcconfig
+          DEVELOPMENT_TEAM = ${{ secrets.DEVELOPMENT_TEAM }}
+          PRODUCT_BUNDLE_IDENTIFIER = ${{ secrets.PRODUCT_BUNDLE_IDENTIFIER }}
+          EOF
+          echo "DeveloperSettings.xcconfig generated successfully:"
+          cat Config/DeveloperSettings.xcconfig
+
+      - name: Set up Xcode Version
+        run: |
+          xcodebuild -version
+
+      - name: Build macOS App (Ad-hoc Signed)
+        run: |
+          xcodebuild build \
+            -project MWM.xcodeproj \
+            -scheme MWM \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGNING_ALLOWED=YES
+
+      - name: Package App Bundle
+        run: |
+          # Find the built .app package inside derived data
+          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: Could not find compiled .app bundle!"
+            exit 1
+          fi
+          echo "Found compiled app at: $APP_PATH"
+          
+          # Compress using ditto to preserve macOS metadata and code signatures
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" MWM.zip
+          echo "Successfully packaged app into MWM.zip"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MWM-Mac-Adhoc
+          path: MWM.zip
+          retention-days: 7
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Create the release and upload the zip artifact using gh CLI with static notes
+          gh release create "v${{ github.run_number }}" MWM.zip \
+            --title "Release v${{ github.run_number }}" \
+            --notes "auto mac build"
+
+
