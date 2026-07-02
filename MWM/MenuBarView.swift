@@ -31,9 +31,9 @@ struct MenuBarButton: View {
 
     private var cornerRadius: CGFloat {
         if #available(macOS 26.0, *) {
-            return 6.0
+            return 11.0
         } else {
-            return 4.0
+            return 5.0
         }
     }
 

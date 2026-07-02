@@ -10,6 +10,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     var axObserver: AXObserver?
     var currentAppElement: AXUIElement?
     var workspaceObservers: [Any] = []
+    var trackingTimer: Timer?
+    var lastSyncTime: Date = Date.distantPast
+    var pendingSyncWorkItem: DispatchWorkItem?
 
     var currentMainWindow: AXUIElement?
     var trackedPID: pid_t = 0
@@ -83,6 +86,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if let front = NSWorkspace.shared.frontmostApplication {
             observeApp(pid: front.processIdentifier)
         }
+        startTimer()
     }
 
     private func stopTracking() {
@@ -91,6 +95,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             nc.removeObserver(observer)
         }
         workspaceObservers.removeAll()
+        stopTimer()
         removeObserver()
         overlayWindow?.orderOut(nil)
     }
@@ -141,19 +146,57 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         view.autoresizingMask = [.width, .height]
         view.wantsLayer = true
-        view.layer?.cornerRadius = 9.0
+        
+        let outerRadius: CGFloat
+        if #available(macOS 26.0, *) {
+            outerRadius = 15.0
+        } else {
+            outerRadius = 9.0
+        }
+        view.layer?.cornerRadius = outerRadius
         view.layer?.masksToBounds = true
         return view
     }
 
     // MARK: - Overlay Window Positioning
 
+    func syncWindowPositionThrottled() {
+        pendingSyncWorkItem?.cancel()
+
+        let now = Date()
+        let timeSinceLastSync = now.timeIntervalSince(lastSyncTime)
+        let throttleInterval: TimeInterval = 0.1
+
+        if timeSinceLastSync >= throttleInterval {
+            lastSyncTime = now
+            syncWindowPosition()
+        } else {
+            let remainingTime = throttleInterval - timeSinceLastSync
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.lastSyncTime = Date()
+                self.syncWindowPosition()
+            }
+            pendingSyncWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + remainingTime, execute: workItem)
+        }
+    }
+
     func syncWindowPosition(forceShow: Bool = false) {
-        guard isEnabled, let windowElement = currentMainWindow, currentAppElement != nil else { return }
+        guard isEnabled, let windowElement = currentMainWindow, currentAppElement != nil else {
+            self.overlayWindow?.orderOut(nil)
+            return
+        }
 
         // Hide overlay when tracking our own app
         if trackedPID == NSRunningApplication.current.processIdentifier {
-            DispatchQueue.main.async { self.overlayWindow?.orderOut(nil) }
+            self.overlayWindow?.orderOut(nil)
+            return
+        }
+
+        // Hide overlay if there are no menu items to show
+        if menuItems.isEmpty {
+            self.overlayWindow?.orderOut(nil)
             return
         }
 
@@ -161,7 +204,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         var subroleRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(windowElement, kAXSubroleAttribute as CFString, &subroleRef) == .success,
            let subrole = subroleRef as? String, subrole != kAXStandardWindowSubrole {
-            DispatchQueue.main.async { self.overlayWindow?.orderOut(nil) }
+            self.overlayWindow?.orderOut(nil)
             return
         }
 
@@ -179,7 +222,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         // Not enough vertical space above the window
         if freeSpace < heightPoints + 4.0 {
-            DispatchQueue.main.async { self.overlayWindow?.orderOut(nil) }
+            self.overlayWindow?.orderOut(nil)
             return
         }
 
@@ -209,8 +252,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if let windowNumber = getTrackedWindowNumber() {
             win.order(.above, relativeTo: windowNumber)
         } else {
-            // Tracked window not visible on current Space — hide overlay
-            win.orderOut(nil)
+            // Only hide if the tracked app is no longer the active frontmost app
+            if trackedPID == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                win.orderFront(nil)
+            } else {
+                win.orderOut(nil)
+            }
         }
     }
 

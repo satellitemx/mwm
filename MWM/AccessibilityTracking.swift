@@ -5,26 +5,51 @@ import ApplicationServices
 
 extension AppDelegate {
 
-    func observeApp(pid: pid_t) {
-        removeObserver()
-        trackedPID = pid
+    func observeApp(pid: pid_t, retryCount: Int = 0) {
+        guard trackedPID == pid || retryCount == 0 else { return }
+
+        if retryCount == 0 {
+            removeObserver()
+            trackedPID = pid
+        }
 
         let appElement = AXUIElementCreateApplication(pid)
         currentAppElement = appElement
 
-        updateMenuItems(for: appElement)
+        if axObserver == nil {
+            var observerOut: AXObserver?
+            let result = AXObserverCreate(pid, observerCallback, &observerOut)
+            if result == .success, let observer = observerOut {
+                axObserver = observer
 
-        var observerOut: AXObserver?
-        let result = AXObserverCreate(pid, observerCallback, &observerOut)
-        if result == .success, let observer = observerOut {
-            axObserver = observer
+                AXObserverAddNotification(observer, appElement, kAXMainWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+                AXObserverAddNotification(observer, appElement, kAXFocusedWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
 
-            AXObserverAddNotification(observer, appElement, kAXMainWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-            AXObserverAddNotification(observer, appElement, kAXFocusedWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+                CFRunLoopAddSource(RunLoop.current.getCFRunLoop(), AXObserverGetRunLoopSource(observer), .defaultMode)
+            }
+        }
 
-            CFRunLoopAddSource(RunLoop.current.getCFRunLoop(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        if currentMainWindow == nil {
+            updateMainWindow(appElement: appElement, syncPosition: false)
+        }
 
-            updateMainWindow(appElement: appElement)
+        if menuItems.isEmpty {
+            updateMenuItems(for: appElement, syncPosition: false)
+        }
+
+        syncWindowPosition(forceShow: true)
+
+        // If observer creation failed, or if we don't have a main window / menu items yet,
+        // retry with the exact schedule: immediately, 0.1s, 0.2s, 0.5s.
+        // After that, the 1-second repeating background timer takes over.
+        if (axObserver == nil || currentMainWindow == nil || menuItems.isEmpty) && retryCount < 3 {
+            let delays = [0.1, 0.2, 0.5]
+            let delay = delays[retryCount]
+            
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, self.isEnabled, self.trackedPID == pid else { return }
+                self.observeApp(pid: pid, retryCount: retryCount + 1)
+            }
         }
     }
 
@@ -35,12 +60,10 @@ extension AppDelegate {
         }
         currentAppElement = nil
         currentMainWindow = nil
-        DispatchQueue.main.async {
-            self.menuItems = []
-        }
+        self.menuItems = []
     }
 
-    func updateMainWindow(appElement: AXUIElement) {
+    func updateMainWindow(appElement: AXUIElement, syncPosition: Bool = true) {
         var mainWindowOut: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &mainWindowOut) == .success {
             let windowElement = mainWindowOut as! AXUIElement
@@ -51,10 +74,14 @@ extension AppDelegate {
                 AXObserverAddNotification(observer, windowElement, kAXResizedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
                 AXObserverAddNotification(observer, windowElement, kAXUIElementDestroyedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
             }
-            syncWindowPosition(forceShow: true)
+            if syncPosition {
+                syncWindowPosition(forceShow: true)
+            }
         } else {
             currentMainWindow = nil
-            syncWindowPosition(forceShow: false)
+            if syncPosition {
+                syncWindowPosition(forceShow: false)
+            }
         }
     }
 
@@ -62,27 +89,45 @@ extension AppDelegate {
         switch notification {
         case kAXMainWindowChangedNotification, kAXFocusedWindowChangedNotification:
             if let app = currentAppElement {
-                updateMainWindow(appElement: app)
+                updateMainWindow(appElement: app, syncPosition: false)
+                updateMenuItems(for: app, syncPosition: false)
+                syncWindowPosition(forceShow: true)
             }
         case kAXUIElementDestroyedNotification:
             currentMainWindow = nil
             overlayWindow?.orderOut(nil)
             if let app = currentAppElement {
-                updateMainWindow(appElement: app)
+                updateMainWindow(appElement: app, syncPosition: false)
+                updateMenuItems(for: app, syncPosition: false)
+                syncWindowPosition(forceShow: true)
             }
         case kAXMovedNotification, kAXResizedNotification:
-            syncWindowPosition()
+            syncWindowPositionThrottled()
         default:
             break
         }
     }
 
-    func updateMenuItems(for appElement: AXUIElement) {
+    func updateMenuItems(for appElement: AXUIElement, syncPosition: Bool = true) {
+        func runOnMainThread(_ block: @escaping () -> Void) {
+            if Thread.isMainThread {
+                block()
+            } else {
+                DispatchQueue.main.async(execute: block)
+            }
+        }
+
         func resetToDefault() {
-            DispatchQueue.main.async {
-                self.menuItems = []
-                self.menuBarWidth = 200
-                self.syncWindowPosition(forceShow: false)
+            if self.menuItems.isEmpty {
+                runOnMainThread {
+                    self.menuItems = []
+                    self.menuBarWidth = 200
+                    if syncPosition {
+                        self.syncWindowPosition(forceShow: false)
+                    }
+                }
+            } else {
+                print("[MWM] Preserving existing menu items during transient query failure.")
             }
         }
 
@@ -122,11 +167,38 @@ extension AppDelegate {
             }
         }
 
-        DispatchQueue.main.async {
-            self.menuItems = items
-            self.menuBarWidth = calculatedWidth
-            self.syncWindowPosition(forceShow: false)
+        runOnMainThread {
+            if self.menuItems != items {
+                self.menuItems = items
+                self.menuBarWidth = calculatedWidth
+                if syncPosition {
+                    self.syncWindowPosition(forceShow: false)
+                }
+            }
         }
+    }
+
+    func startTimer() {
+        trackingTimer?.invalidate()
+        trackingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.isEnabled, let app = self.currentAppElement else { return }
+            self.tickTracking(appElement: app)
+        }
+    }
+
+    func stopTimer() {
+        trackingTimer?.invalidate()
+        trackingTimer = nil
+    }
+
+    func tickTracking(appElement: AXUIElement) {
+        updateMenuItems(for: appElement, syncPosition: false)
+
+        if currentMainWindow == nil {
+            updateMainWindow(appElement: appElement, syncPosition: false)
+        }
+
+        syncWindowPosition(forceShow: false)
     }
 }
 
