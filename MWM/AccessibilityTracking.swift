@@ -5,6 +5,18 @@ import ApplicationServices
 
 extension AppDelegate {
 
+    private func createAXObserver(for pid: pid_t, appElement: AXUIElement) -> AXObserver? {
+        var observerOut: AXObserver?
+        let result = AXObserverCreate(pid, observerCallback, &observerOut)
+        guard result == .success, let observer = observerOut else { return nil }
+
+        AXObserverAddNotification(observer, appElement, kAXMainWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+        AXObserverAddNotification(observer, appElement, kAXFocusedWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+
+        CFRunLoopAddSource(RunLoop.current.getCFRunLoop(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        return observer
+    }
+
     func observeApp(pid: pid_t, retryCount: Int = 0) {
         guard trackedPID == pid || retryCount == 0 else { return }
 
@@ -17,16 +29,7 @@ extension AppDelegate {
         currentAppElement = appElement
 
         if axObserver == nil {
-            var observerOut: AXObserver?
-            let result = AXObserverCreate(pid, observerCallback, &observerOut)
-            if result == .success, let observer = observerOut {
-                axObserver = observer
-
-                AXObserverAddNotification(observer, appElement, kAXMainWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-                AXObserverAddNotification(observer, appElement, kAXFocusedWindowChangedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-
-                CFRunLoopAddSource(RunLoop.current.getCFRunLoop(), AXObserverGetRunLoopSource(observer), .defaultMode)
-            }
+            axObserver = createAXObserver(for: pid, appElement: appElement)
         }
 
         if currentMainWindow == nil {
@@ -63,17 +66,20 @@ extension AppDelegate {
         self.menuItems = []
     }
 
+    private func observeWindowNotifications(for windowElement: AXUIElement) {
+        guard let observer = axObserver else { return }
+        AXObserverAddNotification(observer, windowElement, kAXMovedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+        AXObserverAddNotification(observer, windowElement, kAXResizedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+        AXObserverAddNotification(observer, windowElement, kAXUIElementDestroyedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
+    }
+
     func updateMainWindow(appElement: AXUIElement, syncPosition: Bool = true) {
         var mainWindowOut: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &mainWindowOut) == .success {
             let windowElement = mainWindowOut as! AXUIElement
             currentMainWindow = windowElement
 
-            if let observer = axObserver {
-                AXObserverAddNotification(observer, windowElement, kAXMovedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-                AXObserverAddNotification(observer, windowElement, kAXResizedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-                AXObserverAddNotification(observer, windowElement, kAXUIElementDestroyedNotification as CFString, Unmanaged.passUnretained(self).toOpaque())
-            }
+            observeWindowNotifications(for: windowElement)
             if syncPosition {
                 syncWindowPosition(forceShow: true)
             }
@@ -106,6 +112,31 @@ extension AppDelegate {
         default:
             break
         }
+    }
+
+    private func parseTopLevelMenuItems(from children: [AXUIElement]) -> (items: [TopLevelMenuItem], totalWidth: CGFloat) {
+        var items: [TopLevelMenuItem] = []
+        var calculatedWidth: CGFloat = 8.0 // Horizontal padding: 4px on each side
+        for child in children {
+            var titleRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(child, kAXTitleAttribute as CFString, &titleRef)
+            let title = (titleRef as? String) ?? ""
+
+            // Exclude Apple logo menu item
+            if !title.isEmpty && title != "Apple" && title != "" {
+                var itemWidth: CGFloat = 40.0
+                var szVal: CFTypeRef?
+                if AXUIElementCopyAttributeValue(child, kAXSizeAttribute as CFString, &szVal) == .success {
+                    var sz = CGSize.zero
+                    AXValueGetValue(szVal as! AXValue, .cgSize, &sz)
+                    itemWidth = sz.width
+                }
+
+                items.append(TopLevelMenuItem(title: title, element: child, width: itemWidth))
+                calculatedWidth += itemWidth
+            }
+        }
+        return (items, calculatedWidth)
     }
 
     func updateMenuItems(for appElement: AXUIElement, syncPosition: Bool = true) {
@@ -145,27 +176,7 @@ extension AppDelegate {
             return
         }
 
-        var items: [TopLevelMenuItem] = []
-        var calculatedWidth: CGFloat = 8.0 // Horizontal padding: 4px on each side
-        for child in children {
-            var titleRef: CFTypeRef?
-            AXUIElementCopyAttributeValue(child, kAXTitleAttribute as CFString, &titleRef)
-            let title = (titleRef as? String) ?? ""
-
-            // Exclude Apple logo menu item
-            if !title.isEmpty && title != "Apple" && title != "" {
-                var itemWidth: CGFloat = 40.0
-                var szVal: CFTypeRef?
-                if AXUIElementCopyAttributeValue(child, kAXSizeAttribute as CFString, &szVal) == .success {
-                    var sz = CGSize.zero
-                    AXValueGetValue(szVal as! AXValue, .cgSize, &sz)
-                    itemWidth = sz.width
-                }
-
-                items.append(TopLevelMenuItem(title: title, element: child, width: itemWidth))
-                calculatedWidth += itemWidth
-            }
-        }
+        let (items, calculatedWidth) = parseTopLevelMenuItems(from: children)
 
         runOnMainThread {
             if self.menuItems != items {
