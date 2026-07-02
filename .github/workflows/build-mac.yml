@@ -67,9 +67,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Create the release and upload the zip artifact using gh CLI with static notes
-          gh release create "v${{ github.run_number }}" MWM.zip \
-            --title "Release v${{ github.run_number }}" \
+          RELEASE_DATE=$(date -u +'%d-%m-%Y')
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          RELEASE_TAG="${RELEASE_DATE}-${SHORT_SHA}"
+          RELEASE_TITLE="Release ${RELEASE_DATE} (${SHORT_SHA})"
+          
+          # Create the release and upload the zip artifact using gh CLI with date and commit SHA naming.
+          gh release create "$RELEASE_TAG" MWM.zip \
+            --title "$RELEASE_TITLE" \
             --notes "auto mac build"
 
 
